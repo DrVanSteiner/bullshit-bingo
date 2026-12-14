@@ -212,6 +212,13 @@ function handle(ws, m) {
   const admin = r.admin === ws.pid;
 
   switch (m.t) {
+    case 'phraselist': {
+      // Alle bekannten Phrasen zur Auswahl: erst dieser Raum, dann die beliebtesten auf dem Server
+      const popular = Object.values(phrases)
+        .sort((a, b) => (b.count - a.count) || (b.last - a.last))
+        .slice(0, 400).map(e => e.text);
+      return send(ws, { t: 'phraselist', room: (r.history || []).slice().reverse(), popular });
+    }
     case 'suggest': {
       const n = Math.min(Math.max(parseInt(m.n, 10) || 0, 0), 25);
       const exclude = Array.isArray(m.exclude) ? m.exclude.slice(0, 25).map(w => str(w, MAX_PHRASE)) : [];
