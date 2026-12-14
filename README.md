@@ -39,6 +39,40 @@ Hinweis: Im kostenlosen Tarif schläft der Server nach einiger Zeit ohne Besuche
 
 Andere Möglichkeiten: Railway, Fly.io, ein eigener VPS oder ein Raspberry Pi.
 
+## Auf dem eigenen Server
+
+Der Server lauscht auf Port 3000 (änderbar mit `PORT`). Davor gehört ein Reverse Proxy mit HTTPS. Wichtig: Der Proxy muss WebSockets durchreichen, sonst lädt die Seite, aber nichts passiert live.
+
+### Variante A: Docker
+
+```bash
+git clone https://github.com/DrVanSteiner/bullshit-bingo.git
+cd bullshit-bingo
+docker compose up -d --build
+```
+
+Die Räume liegen im Volume `bingo-data`. Update: `git pull && docker compose up -d --build`.
+
+### Variante B: systemd mit Node.js
+
+```bash
+sudo useradd --system --home /opt/bullshit-bingo bingo
+sudo git clone https://github.com/DrVanSteiner/bullshit-bingo.git /opt/bullshit-bingo
+cd /opt/bullshit-bingo && sudo npm ci --omit=dev
+sudo cp deploy/bullshit-bingo.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now bullshit-bingo
+```
+
+Prüfen: `curl http://127.0.0.1:3000/healthz` sollte `ok` liefern. Logs: `journalctl -u bullshit-bingo -f`.
+Falls `node` nicht unter `/usr/bin/node` liegt, `ExecStart` in der Service-Datei anpassen (`which node`).
+
+### Reverse Proxy
+
+- **Caddy:** `deploy/Caddyfile`. Domain eintragen, fertig, HTTPS kommt automatisch.
+- **nginx:** `deploy/nginx.conf`. Domain eintragen, danach HTTPS mit certbot.
+
+Ohne HTTPS funktioniert das Spiel auch, aber „Zum Home-Bildschirm hinzufügen“ als App und der Teilen-Knopf brauchen auf dem Handy HTTPS.
+
 ## Einstellungen
 
 | Variable    | Standard              | Bedeutung                                 |
@@ -55,6 +89,8 @@ server.js                 Server: liefert die Seite aus, verwaltet Räume per We
 public/index.html         Die komplette App (HTML, CSS, JavaScript)
 public/manifest.webmanifest  Damit die Seite als App installiert werden kann
 public/*.png              App-Icons
+Dockerfile, docker-compose.yml   Betrieb mit Docker
+deploy/                   systemd-Service, nginx- und Caddy-Vorlagen
 ```
 
 Die Spiellogik (wer ist Admin, Verteilen, Gewinner) liegt auf dem Server. Spieler sehen die Karten der anderen nicht. Die Seite lädt keine externen Schriften oder Skripte.

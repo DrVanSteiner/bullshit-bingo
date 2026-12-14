@@ -1,0 +1,22 @@
+# /etc/systemd/system/bullshit-bingo.service
+[Unit]
+Description=Bullshit-Bingo
+After=network.target
+
+[Service]
+Type=simple
+User=bingo
+WorkingDirectory=/opt/bullshit-bingo
+Environment=PORT=3000
+Environment=DATA_FILE=/var/lib/bullshit-bingo/data.json
+StateDirectory=bullshit-bingo
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
