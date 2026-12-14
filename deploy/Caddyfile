@@ -1,4 +1,4 @@
-# Caddy holt das HTTPS-Zertifikat automatisch und reicht WebSockets von selbst durch.
-bingo.example.de {
+# Caddy obtains the HTTPS certificate automatically and forwards WebSockets by default.
+bingo.example.com {
     reverse_proxy 127.0.0.1:3000
 }

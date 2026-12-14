@@ -1,4 +1,4 @@
-# /etc/systemd/system/bullshit-bingo.service
+# Copy to /etc/systemd/system/bullshit-bingo.service
 [Unit]
 Description=Bullshit-Bingo
 After=network.target

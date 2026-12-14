@@ -90,7 +90,10 @@ h3{font-size:19px;font-weight:700;margin-bottom:8px}
 .chip{min-height:38px;padding:7px 12px;border-radius:999px;background:var(--bg);color:var(--ink);border:2px solid var(--line);font-weight:500;font-size:14px;text-align:start;line-height:1.2;overflow-wrap:anywhere}
 .chip.room{border-color:var(--ink)}
 .chip.used{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip .n{display:inline-block;margin-inline-start:7px;min-width:22px;padding:1px 7px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:700;text-align:center;line-height:1.4;vertical-align:1px}
+.chip.used .n{background:#fff;color:var(--acc)}
 .editgrid input.target{border-color:var(--acc)}
+.editgrid input.dup{border-color:#d93025;background:color-mix(in srgb,#d93025 10%,var(--bg))}
 .share{display:flex;gap:8px;flex-wrap:wrap}.share input{flex:1 1 220px;font-size:14px}
 </style>
 </head>
@@ -105,6 +108,7 @@ h3{font-size:19px;font-weight:700;margin-bottom:8px}
 <main id="app"><p class="mute">Lädt …</p></main>
 <div id="toast" role="status"></div>
 
+<script src="/fuzzy.js"></script>
 <script>
 {
 const SUGG=['Synergien','Win-win','Proaktiv','Deep dive','Low hanging fruits','Am Ende des Tages','Out of the box','Agil','Mitnehmen','Paradigmenwechsel','Best Practice','Quick win','Mehrwert','Disruptiv','Ins Boot holen','Zielführend','Lessons learned','Commitment','Skalierbar','Nachhaltig','Ganzheitlich','Pain points','Roadmap','Stakeholder','Benchmark','Game changer','Touchpoint','Leverage','Asap','Bandbreite','Kurz connecten','Auf dem Schirm haben','Hands-on','Fokus schärfen','Moving target','Big picture','Mindset','Learnings','KPI','Eskalieren'];
@@ -119,12 +123,15 @@ let pendingFill=false,fillTimer=null;
 function fillFrom(list){
   pendingFill=false;clearTimeout(fillTimer);
   const ins=[...document.querySelectorAll('.editgrid input')];if(!ins.length)return;
-  const used=new Set(ins.map(i=>i.value.trim().toLowerCase()).filter(Boolean));
-  const fromServer=list.filter(w=>typeof w==='string'&&w.trim()&&!used.has(w.toLowerCase()));
-  fromServer.forEach(w=>used.add(w.toLowerCase()));
-  const pool=[...fromServer.reverse(),...shuffle(SUGG.filter(s=>!used.has(s.toLowerCase())))].reverse();
-  for(const i of ins)if(!i.value.trim()&&pool.length)i.value=pool.pop().slice(0,50);
-  markTarget();syncChips();
+  const used=ins.map(i=>i.value.trim()).filter(Boolean);
+  const pool=[];
+  for(const w of [...list,...shuffle(SUGG)]){
+    if(typeof w!=='string'||!w.trim()||Fuzzy.indexOf(used,w)>=0)continue;
+    used.push(w);pool.push(w.slice(0,50));
+  }
+  pool.reverse();
+  for(const i of ins)if(!i.value.trim()&&pool.length)i.value=pool.pop();
+  markTarget();syncChips();markDuplicates();
 }
 /* ---------- Auswahl aus vorhandenen Phrasen ---------- */
 let knownPhrases=[],lastField=-1,lastReadyCount=-1;
@@ -149,9 +156,12 @@ function closeSheet(){
 }
 addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 function setPhrases(m){
-  const seen=new Set(),out=[];
-  const add=(list,room)=>{for(const w of Array.isArray(list)?list:[]){if(typeof w!=='string'||!w.trim())continue;const k=w.toLowerCase();if(seen.has(k))continue;seen.add(k);out.push({text:w.slice(0,50),room})}};
-  add(m.current,true);add(m.room,true);add(m.popular,false);
+  // Der Server schickt die Phrasen schon unscharf zusammengefasst und gezählt
+  const out=[];
+  for(const it of Array.isArray(m.items)?m.items:[]){
+    if(!it||typeof it.text!=='string'||!it.text.trim())continue;
+    out.push({text:it.text.slice(0,50),room:!!it.room,n:Number.isFinite(+it.n)?+it.n:0});
+  }
   knownPhrases=out;
   const fab=$('#fab');if(!fab)return;
   fab.hidden=!out.length||!$('#sheet').hidden;$('#spacer').hidden=!out.length;
@@ -160,9 +170,10 @@ function setPhrases(m){
 }
 function renderChips(){
   const box=$('#chips');if(!box)return;
-  const q=($('#pickQ').value||'').trim().toLowerCase();
-  const list=knownPhrases.map((p,k)=>({...p,k})).filter(p=>!q||p.text.toLowerCase().includes(q));
-  box.innerHTML=list.map(p=>`<button type="button" class="chip${p.room?' room':''}" data-k="${p.k}">${esc(p.text)}</button>`).join('')||'<span class="mute">Keine Treffer.</span>';
+  const flat=t=>Fuzzy.norm(t).replace(/ /g,'');
+  const q=flat($('#pickQ').value||'');
+  const list=knownPhrases.map((p,k)=>({...p,k})).filter(p=>!q||flat(p.text).includes(q));
+  box.innerHTML=list.map(p=>`<button type="button" class="chip${p.room?' room':''}" data-k="${p.k}"${p.n>1?` aria-label="${esc(p.text)}, ${p.n}-mal verwendet"`:''}>${esc(p.text)}${p.n>1?`<span class="n" aria-hidden="true">${p.n}</span>`:''}</button>`).join('')||'<span class="mute">Keine Treffer.</span>';
   $('#pickCount').textContent=q?`· ${list.length} von ${knownPhrases.length}`:`· ${knownPhrases.length}`;
   syncChips();
 }
@@ -170,15 +181,21 @@ function syncChips(){
   const st=$('#pickStatus');
   if(st){const f=fields(),filled=f.filter(i=>i.value.trim()).length,t=targetField();
     st.textContent=`${filled} von ${f.length} Feldern gefüllt`+(t?` · nächste Phrase kommt in Feld ${+t.dataset.i+1}`:' · Karte ist voll');}
-  const used=new Set(fields().map(i=>i.value.trim().toLowerCase()).filter(Boolean));
-  for(const c of document.querySelectorAll('#chips .chip')){const on=used.has(knownPhrases[+c.dataset.k].text.toLowerCase());c.classList.toggle('used',on);c.setAttribute('aria-pressed',on)}
+  const used=fields().map(i=>i.value.trim()).filter(Boolean);
+  for(const c of document.querySelectorAll('#chips .chip')){const on=Fuzzy.indexOf(used,knownPhrases[+c.dataset.k].text)>=0;c.classList.toggle('used',on);c.setAttribute('aria-pressed',on)}
+}
+// Fast gleiche Phrasen auf der eigenen Karte rot markieren
+function markDuplicates(){
+  const f=fields(),vals=f.map(i=>i.value.trim()),bad=new Set();
+  for(let i=0;i<vals.length;i++)for(let j=i+1;j<vals.length;j++)if(vals[i]&&vals[j]&&Fuzzy.same(vals[i],vals[j])){bad.add(i);bad.add(j)}
+  f.forEach((inp,i)=>{inp.classList.toggle('dup',bad.has(i));if(bad.has(i))inp.title='Fast gleich wie ein anderes Feld';else inp.removeAttribute('title')});
 }
 function pickPhrase(text){
-  const k=text.toLowerCase(),f=fields();
-  const there=f.find(i=>i.value.trim().toLowerCase()===k);
+  const f=fields();
+  const there=f.find(i=>i.value.trim()&&Fuzzy.same(i.value,text));
   if(there){there.value='';lastField=+there.dataset.i}
   else{const t=targetField();if(!t)return toast('Deine Karte ist schon voll. Leere erst ein Feld.');t.value=text;lastField=-1}
-  markTarget();syncChips();
+  markTarget();syncChips();markDuplicates();
 }
 let ws=null,retry=0,code=null,S=null,viewKey='',newSize=4,marks=new Set();
 
@@ -297,7 +314,7 @@ function buildEdit(){
     <div class="mute" id="pickStatus"></div>
     <input id="pickQ" type="search" placeholder="Phrasen durchsuchen" autocomplete="off" aria-label="Phrasen durchsuchen">
     <div class="chips" id="chips"></div>
-    <p class="mute" style="margin:0">Antippen fügt ein, nochmal antippen nimmt raus. Umrandet: aus diesem Raum, auch aus der laufenden Runde.</p>
+    <p class="mute" style="margin:0">Antippen fügt ein, nochmal antippen nimmt raus. Umrandet: aus diesem Raum, auch aus der laufenden Runde. Die Zahl zeigt, wie oft eine Phrase schon verwendet wurde.</p>
   </div>`;
   bindShare();
   $('#fab').onclick=openSheet;$('#sheetDone').onclick=closeSheet;$('#scrim').onclick=closeSheet;
@@ -311,7 +328,7 @@ function buildEdit(){
   };
   const grid=$('.editgrid');
   grid.addEventListener('focusin',e=>{if(e.target.matches('input')){lastField=+e.target.dataset.i;markTarget()}});
-  grid.addEventListener('input',()=>{markTarget();syncChips()});
+  grid.addEventListener('input',()=>{markTarget();syncChips();markDuplicates()});
   $('#pickQ').oninput=renderChips;
   $('#chips').onclick=e=>{const c=e.target.closest('.chip');if(c)pickPhrase(knownPhrases[+c.dataset.k].text)};
   lastField=-1;markTarget();
@@ -320,7 +337,8 @@ function buildEdit(){
     e.preventDefault();
     const words=[...document.querySelectorAll('.editgrid input')].map(i=>i.value.trim());
     if(words.some(w=>!w))return toast('Bitte alle Felder ausfüllen.');
-    const low=words.map(w=>w.toLowerCase());if(new Set(low).size!==low.length)return toast('Jede Floskel nur einmal, bitte.');
+    const dup=Fuzzy.firstDuplicate(words);
+    if(dup){markDuplicates();return toast(`„${words[dup[0]]}“ und „${words[dup[1]]}“ sind fast gleich. Jede Floskel nur einmal, bitte.`)}
     send({t:'card',words});
   };
 }

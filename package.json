@@ -1,7 +1,7 @@
 {
   "name": "bullshit-bingo",
   "version": "1.0.0",
-  "description": "Bullshit-Bingo für Gruppen: Raum erstellen, Link teilen, Karten schreiben, zufällig verteilen, abstreichen.",
+  "description": "Multiplayer buzzword bingo: create a room, share the link, write cards, deal them randomly, mark buzzwords live.",
   "main": "server.js",
   "private": true,
   "scripts": {

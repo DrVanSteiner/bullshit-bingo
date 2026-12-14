@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const Fuzzy = require('./public/fuzzy.js');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -19,14 +20,35 @@ const TYPES = {
 };
 
 // ---------- Speicher ----------
-let rooms = {};
+// Objekte ohne Prototyp, damit Schlüssel wie "constructor" oder "__proto__" harmlos sind
+const dict = o => Object.assign(Object.create(null), o || {});
+let rooms = dict();
 // Phrasen-Gedächtnis aus gespielten Karten: kleingeschrieben -> { text, count, last }
-let phrases = {};
+let phrases = dict();
 try {
   const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  if (d && d.rooms) { rooms = d.rooms; phrases = d.phrases || {}; }
-  else rooms = d || {}; // altes Dateiformat: nur Räume
-} catch { rooms = {}; phrases = {}; }
+  if (d && d.rooms) { rooms = dict(d.rooms); phrases = dict(d.phrases); }
+  else rooms = dict(d); // altes Dateiformat: nur Räume
+  for (const r of Object.values(rooms)) { r.players = dict(r.players); r.cards = dict(r.cards); }
+} catch { rooms = dict(); phrases = dict(); }
+// Gedächtnis unscharf zusammenführen: ähnliche Schreibweisen werden ein Eintrag (auch für ältere Daten)
+let phraseIndex;
+function rebuildPhrases() {
+  const old = Object.values(phrases);
+  phrases = dict(); phraseIndex = Fuzzy.makeIndex();
+  old.sort((a, b) => b.count - a.count);
+  for (const e of old) {
+    const variants = e.variants || { [e.text]: e.count };
+    let key = phraseIndex.find(e.text);
+    if (!key) { key = Fuzzy.norm(e.text); if (!key) continue; phrases[key] = { text: e.text, count: 0, last: 0, variants: {} }; phraseIndex.add(e.text, key); }
+    const t = phrases[key];
+    t.count += e.count; t.last = Math.max(t.last, e.last || 0);
+    for (const [v, c] of Object.entries(variants)) t.variants[v] = (t.variants[v] || 0) + c;
+    t.text = Object.entries(t.variants).sort((a, b) => b[1] - a[1])[0][0];
+  }
+}
+rebuildPhrases();
+const CODE_RE = /^r-[a-z0-9]{6}$/;
 const MAX_POOL = 3000;     // so viele verschiedene Phrasen merkt sich der Server höchstens
 const MAX_HISTORY = 300;   // so viele Phrasen merkt sich ein Raum aus früheren Runden
 let saveTimer;
@@ -52,23 +74,47 @@ const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 const str = (v, max) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 const total = r => r.size * r.size;
 
+function poolEntry(text) { const k = phraseIndex.find(text); return k ? phrases[k] : null; }
 function remember(r, words) {
   const now = Date.now();
   for (const w of words) {
-    const k = w.toLowerCase();
-    const e = phrases[k] || (phrases[k] = { text: w, count: 0, last: 0 });
-    e.count++; e.last = now; e.text = w;
+    let key = phraseIndex.find(w);
+    if (!key) { key = Fuzzy.norm(w); if (!key) continue; phrases[key] = { text: w, count: 0, last: 0, variants: {} }; phraseIndex.add(w, key); }
+    const e = phrases[key];
+    e.count++; e.last = now; e.variants[w] = (e.variants[w] || 0) + 1;
+    // angezeigt wird die am häufigsten benutzte Schreibweise
+    e.text = Object.entries(e.variants).sort((a, b) => b[1] - a[1])[0][0];
   }
   const keys = Object.keys(phrases);
   if (keys.length > MAX_POOL) {
     // die am seltensten und am längsten nicht genutzten zuerst vergessen
     keys.sort((a, b) => (phrases[a].count - phrases[b].count) || (phrases[a].last - phrases[b].last));
     for (const k of keys.slice(0, keys.length - MAX_POOL)) delete phrases[k];
+    rebuildPhrases();
   }
   const h = r.history || [];
-  const seen = new Set(h.map(x => x.toLowerCase()));
-  for (const w of words) if (!seen.has(w.toLowerCase())) { h.push(w); seen.add(w.toLowerCase()); }
+  for (const w of words) if (Fuzzy.indexOf(h, w) < 0) h.push(w);
   r.history = h.slice(-MAX_HISTORY);
+}
+// Phrasen unscharf gruppieren und zählen: gespielte Karten + fertige Karten der laufenden Runde
+function groupPhrases(r, selfPid) {
+  const idx = Fuzzy.makeIndex(), groups = [];
+  const add = (w, room, inCurrent) => {
+    let g = idx.find(w);
+    if (!g) {
+      const e = poolEntry(w);
+      g = { text: e ? e.text : w, room, n: e ? e.count : 0, pool: e };
+      groups.push(g); idx.add(w, g);
+      if (e) idx.add(e.text, g);
+    }
+    if (room) g.room = true;
+    if (inCurrent) g.n++;
+  };
+  for (const w of currentRound(r, selfPid)) add(w, true, true);
+  for (const w of (r.history || []).slice().reverse()) add(w, true, false);
+  const popular = Object.values(phrases).sort((a, b) => (b.count - a.count) || (b.last - a.last)).slice(0, 400);
+  for (const e of popular) add(e.text, false, false);
+  return groups;
 }
 // Zufällige Auswahl ohne Wiederholung; häufig gespielte Phrasen kommen öfter dran
 function pickWeighted(items, n) {
@@ -89,15 +135,16 @@ function currentRound(r, selfPid) {
   return out;
 }
 function suggest(r, exclude, n, selfPid) {
-  const ex = new Set(exclude.map(w => String(w).toLowerCase()));
+  const ex = Fuzzy.makeIndex();
+  for (const w of exclude) ex.add(w, true);
   const out = [];
-  const take = list => { for (const w of list) { if (out.length >= n) break; const k = w.toLowerCase(); if (!ex.has(k)) { ex.add(k); out.push(w); } } };
+  const take = list => { for (const w of list) { if (out.length >= n) break; if (!ex.find(w)) { ex.add(w, true); out.push(w); } } };
   // 1. Phrasen aus der laufenden Runde und aus früheren Runden dieses Raums
   take(shuffle(currentRound(r, selfPid)));
   take(shuffle(r.history || []));
   // 2. Phrasen aus anderen Spielen auf diesem Server, gewichtet nach Beliebtheit
   if (out.length < n) {
-    const pool = Object.entries(phrases).filter(([k]) => !ex.has(k)).map(([, e]) => ({ text: e.text, w: Math.sqrt(e.count) }));
+    const pool = Object.values(phrases).filter(e => !ex.find(e.text)).map(e => ({ text: e.text, w: Math.sqrt(e.count) }));
     take(pickWeighted(pool, n - out.length));
   }
   return out;
@@ -168,7 +215,8 @@ function broadcast(r) {
 }
 
 function handle(ws, m) {
-  const r = typeof m.code === 'string' ? rooms[m.code] : rooms[ws.code];
+  if ('code' in m && (typeof m.code !== 'string' || !CODE_RE.test(m.code))) return send(ws, { t: 'notfound' });
+  const r = typeof m.code === 'string' ? rooms[m.code] : (ws.code ? rooms[ws.code] : undefined);
   const me = r && ws.code === r.code && ws.pid ? r.players[ws.pid] : null;
 
   switch (m.t) {
@@ -181,8 +229,8 @@ function handle(ws, m) {
       const pid = rid(12), token = rid(24);
       rooms[code] = {
         code, title: str(m.title, 60) || 'Bullshit-Bingo', size, admin: pid, status: 'collect', round: 1,
-        players: { [pid]: { name, token, words: [], ready: false, round: 1, marks: [], joinedAt: Date.now() } },
-        cards: {}, winner: null, touched: Date.now(),
+        players: dict({ [pid]: { name, token, words: [], ready: false, round: 1, marks: [], joinedAt: Date.now() } }),
+        cards: dict(), winner: null, touched: Date.now(),
       };
       attach(ws, code, pid);
       send(ws, { t: 'joined', code, pid, token });
@@ -221,11 +269,10 @@ function handle(ws, m) {
 
   switch (m.t) {
     case 'phraselist': {
-      // Alle bekannten Phrasen zur Auswahl: erst dieser Raum, dann die beliebtesten auf dem Server
-      const popular = Object.values(phrases)
-        .sort((a, b) => (b.count - a.count) || (b.last - a.last))
-        .slice(0, 400).map(e => e.text);
-      return send(ws, { t: 'phraselist', current: currentRound(r, ws.pid), room: (r.history || []).slice().reverse(), popular });
+      // Alle bekannten Phrasen zur Auswahl: erst dieser Raum (auch laufende Runde), dann die beliebtesten.
+      // Ähnliche Schreibweisen sind zusammengefasst und zusammen gezählt.
+      const items = groupPhrases(r, ws.pid).map(g => ({ text: g.text, room: !!g.room, n: g.n }));
+      return send(ws, { t: 'phraselist', items });
     }
     case 'suggest': {
       const n = Math.min(Math.max(parseInt(m.n, 10) || 0, 0), 25);
@@ -237,7 +284,8 @@ function handle(ws, m) {
       if (!Array.isArray(m.words) || m.words.length !== total(r)) return err(ws, 'Bitte alle Felder ausfüllen.');
       const words = m.words.map(w => str(w, MAX_PHRASE));
       if (words.some(w => !w)) return err(ws, 'Bitte alle Felder ausfüllen.');
-      if (new Set(words.map(w => w.toLowerCase())).size !== words.length) return err(ws, 'Jede Floskel nur einmal, bitte.');
+      const dup = Fuzzy.firstDuplicate(words);
+      if (dup) return err(ws, `„${words[dup[0]]}“ und „${words[dup[1]]}“ sind fast gleich. Jede Floskel nur einmal, bitte.`);
       Object.assign(me, { words, ready: true, round: r.round });
       return broadcast(r);
     }
@@ -259,14 +307,14 @@ function handle(ws, m) {
       if (!ids.every(id => isReady(r, r.players[id]))) return err(ws, 'Noch nicht alle sind fertig.');
       // Zufällige Reihenfolge, jeder bekommt die Karte des Nächsten -> niemand hat seine eigene
       const order = shuffle(ids);
-      r.cards = {};
+      r.cards = dict();
       order.forEach((id, i) => {
         const from = order[(i + 1) % order.length];
         r.cards[id] = { from, words: shuffle(r.players[from].words) };
         r.players[id].marks = [];
       });
       // Sicherheitsnetz: niemand darf seine eigene Karte haben
-      if (order.some(id => r.cards[id].from === id)) { r.cards = {}; return err(ws, 'Verteilen fehlgeschlagen, bitte nochmal versuchen.'); }
+      if (order.some(id => r.cards[id].from === id)) { r.cards = dict(); return err(ws, 'Verteilen fehlgeschlagen, bitte nochmal versuchen.'); }
       r.status = 'play'; r.winner = null;
       for (const id of order) remember(r, r.players[id].words);
       return broadcast(r);
@@ -282,7 +330,7 @@ function handle(ws, m) {
     }
     case 'newround': {
       if (!admin || r.status !== 'play') return;
-      r.status = 'collect'; r.round += 1; r.cards = {}; r.winner = null;
+      r.status = 'collect'; r.round += 1; r.cards = dict(); r.winner = null;
       for (const p of Object.values(r.players)) { p.ready = false; p.marks = []; }
       return broadcast(r);
     }
@@ -298,7 +346,8 @@ wss.on('connection', ws => {
     if (now - windowStart > 10000) { windowStart = now; count = 0; }
     if (++count > 100) return; // einfache Bremse gegen Spam
     let m; try { m = JSON.parse(data); } catch { return; }
-    if (m && typeof m === 'object') handle(ws, m);
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return;
+    try { handle(ws, m); } catch (e) { console.error('Fehler bei Nachricht', m.t, e); }
   });
   ws.on('close', () => detach(ws));
 });

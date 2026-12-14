@@ -1,49 +1,56 @@
-# Bullshit-Bingo
+# Bullshit Bingo
 
-Ein Bullshit-Bingo für Gruppen, das im Browser auf Android, iPhone und am Rechner läuft. Mitspieler brauchen kein Konto, nur den Link.
+A multiplayer buzzword bingo that runs in the browser on Android, iPhone and desktop. Players don't need an account, just the link. The user interface is in German.
 
-## So funktioniert's
+## How it works
 
-1. **Raum erstellen:** Der Admin gibt einen Raumnamen und seinen Namen ein und wählt die Kartengröße (3×3, 4×4 oder 5×5).
-2. **Link teilen:** Der Admin schickt den Link (z. B. `https://dein-server.de/#r-abc123`) an alle.
-3. **Karten schreiben:** Jeder Teilnehmer füllt eine eigene Karte mit Floskeln aus. Für leere Felder gibt es Vorschläge.
-4. **Verteilen:** Sobald alle fertig sind, verteilt der Admin die Karten. Jeder bekommt zufällig die Karte von jemand anderem, mit neu gemischten Feldern.
-5. **Abstreichen:** Fällt eine Floskel, tippt man das Feld an. Alle sehen live, wie weit die anderen sind.
-6. **Gewinnen:** Wer zuerst die ganze Karte abgestrichen hat, gewinnt. Der Server entscheidet, wer zuerst war.
-7. **Neue Runde:** Der Admin kann eine neue Runde starten. Die alten Begriffe bleiben zum Bearbeiten erhalten.
+1. **Create a room:** The admin enters a room name and their own name and picks a card size (3×3, 4×4 or 5×5).
+2. **Share the link:** The admin sends the room link (e.g. `https://your-server.example/#r-abc123`) to everyone.
+3. **Write cards:** Every player fills in their own card with buzzwords (up to 50 characters each).
+4. **Deal:** Once everyone is done, the admin deals the cards. Each player randomly receives someone else's card, with the fields reshuffled. Nobody ever gets their own card.
+5. **Mark:** When a buzzword comes up, tap the field. Everyone sees the others' progress live.
+6. **Win:** The first player to mark every field on their card wins. The server decides who was first.
+7. **New round:** The admin can start a new round. Previous entries are kept so players can edit them.
 
-Auf dem Handy kann man die Seite über „Zum Home-Bildschirm hinzufügen“ (iPhone: Teilen-Menü in Safari, Android: Chrome-Menü) wie eine App mit eigenem Icon starten.
+On a phone, the page can be added to the home screen (iPhone: Share menu in Safari, Android: Chrome menu) and then starts like an app with its own icon.
 
-## Lokal starten
+## Phrase suggestions
 
-Voraussetzung: [Node.js](https://nodejs.org) ab Version 18.
+While filling in a card, players can reuse phrases instead of typing them:
+
+- **"Phrasen wählen" (pick phrases):** A floating button opens a bottom sheet listing known phrases, with search. Tapping a phrase puts it into the highlighted field; tapping it again removes it.
+- **Auto-fill:** A button fills all empty fields with suggestions.
+
+Suggestions come, in this order, from:
+1. Phrases other players have already put on a finished card in the **current round** of the same room
+2. Phrases from **earlier rounds** of the same room
+3. The most popular phrases from **all games on this server** (weighted by how often they were played)
+4. A built-in default list, only if the above are not enough
+
+A badge shows how often a phrase has been used when that is more than once. The server remembers phrases only from cards that were actually dealt, up to 3,000 distinct phrases; the least used ones are dropped first.
+
+### Fuzzy matching
+
+Phrases that differ only in spelling are treated as the same phrase: case, punctuation, hyphens, spaces, accents, `ß`/`ss` and small typos are ignored (e.g. "Synergien" = "synergie", "Win-Win" = "win win", "Road-Map" = "Roadmap"). The number of tolerated typos grows with the phrase length. Numbers must match exactly, so "Phase 1" and "Phase 2" stay different.
+
+Fuzzy matching is used to merge and count phrases in the server's memory, to avoid duplicate suggestions, and to prevent near-identical phrases on the same card (the app marks them in red and the server rejects them). The logic lives in `public/fuzzy.js` and is shared by server and client.
+
+## Running locally
+
+Requires [Node.js](https://nodejs.org) 18 or newer.
 
 ```bash
 npm install
 npm start
 ```
 
-Dann http://localhost:3000 öffnen. Andere Geräte im selben WLAN erreichen das Spiel über die IP-Adresse deines Rechners, z. B. `http://192.168.0.23:3000`.
+Then open http://localhost:3000. Other devices on the same network can join via your machine's IP address, e.g. `http://192.168.0.23:3000`.
 
-## Online stellen
+## Self-hosting
 
-Das Spiel ist ein einzelner Node.js-Server (Webseite + WebSocket). Er läuft bei jedem Anbieter, der Node.js unterstützt.
+The server listens on port 3000 (configurable with `PORT`). Put a reverse proxy with HTTPS in front of it. The proxy **must forward WebSockets**; otherwise the page loads but nothing updates live (the dot in the top right corner stays red and blinks).
 
-**Beispiel Render.com (kostenloser Tarif):**
-1. Bei render.com mit GitHub anmelden.
-2. *New → Web Service* wählen und dieses Repository auswählen.
-3. Build Command: `npm install`, Start Command: `npm start`.
-4. Nach dem Deploy bekommst du eine Adresse wie `https://bullshit-bingo.onrender.com`.
-
-Hinweis: Im kostenlosen Tarif schläft der Server nach einiger Zeit ohne Besucher ein. Der erste Aufruf dauert dann etwa eine Minute. Außerdem gehen beim Neustart gespeicherte Räume verloren. Für eine Spielrunde ist das egal.
-
-Andere Möglichkeiten: Railway, Fly.io, ein eigener VPS oder ein Raspberry Pi.
-
-## Auf dem eigenen Server
-
-Der Server lauscht auf Port 3000 (änderbar mit `PORT`). Davor gehört ein Reverse Proxy mit HTTPS. Wichtig: Der Proxy muss WebSockets durchreichen, sonst lädt die Seite, aber nichts passiert live.
-
-### Einrichten mit systemd
+### systemd
 
 ```bash
 sudo useradd --system --home /opt/bullshit-bingo bingo
@@ -53,37 +60,54 @@ sudo cp deploy/bullshit-bingo.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now bullshit-bingo
 ```
 
-Prüfen: `curl http://127.0.0.1:3000/healthz` sollte `ok` liefern. Logs: `journalctl -u bullshit-bingo -f`.
-Falls `node` nicht unter `/usr/bin/node` liegt, `ExecStart` in der Service-Datei anpassen (`which node`).
+Check: `curl http://127.0.0.1:3000/healthz` should return `ok`. Logs: `journalctl -u bullshit-bingo -f`.
+If `node` is not at `/usr/bin/node`, adjust `ExecStart` in the service file (see `which node`).
 
-### Reverse Proxy
+Update to the latest version:
 
-- **Caddy:** `deploy/Caddyfile`. Domain eintragen, fertig, HTTPS kommt automatisch.
-- **nginx:** `deploy/nginx.conf`. Domain eintragen, danach HTTPS mit certbot.
-
-Ohne HTTPS funktioniert das Spiel auch, aber „Zum Home-Bildschirm hinzufügen“ als App und der Teilen-Knopf brauchen auf dem Handy HTTPS.
-
-## Einstellungen
-
-| Variable    | Standard              | Bedeutung                                 |
-|-------------|-----------------------|-------------------------------------------|
-| `PORT`      | `3000`                | Port des Servers                          |
-| `DATA_FILE` | `./data.json`         | Datei, in der die Räume gespeichert werden |
-
-Räume ohne Aktivität werden nach 7 Tagen automatisch gelöscht.
-
-## Aufbau
-
-```
-server.js                 Server: liefert die Seite aus, verwaltet Räume per WebSocket
-public/index.html         Die komplette App (HTML, CSS, JavaScript)
-public/manifest.webmanifest  Damit die Seite als App installiert werden kann
-public/*.png              App-Icons
-deploy/                   systemd-Service, nginx- und Caddy-Vorlagen
+```bash
+cd /opt/bullshit-bingo && sudo git pull && sudo npm ci --omit=dev && sudo systemctl restart bullshit-bingo
 ```
 
-Die Spiellogik (wer ist Admin, Verteilen, Gewinner) liegt auf dem Server. Spieler sehen die Karten der anderen nicht. Die Seite lädt keine externen Schriften oder Skripte.
+Rooms and the phrase memory survive restarts.
 
-## Lizenz
+### Reverse proxy
+
+- **nginx:** see `deploy/nginx.conf` (with HTTPS and an HTTP → HTTPS redirect). Set your domain and certificate paths.
+- **Caddy:** see `deploy/Caddyfile`. Set your domain; Caddy obtains the certificate automatically.
+
+The game also works without HTTPS, but installing it to the home screen and the native share button require HTTPS on phones.
+
+The app builds invitation links from the address it was opened with, so no base URL needs to be configured. It must be served from the root of a (sub)domain, not from a sub-path.
+
+## Configuration
+
+| Variable    | Default        | Description                                        |
+|-------------|----------------|----------------------------------------------------|
+| `PORT`      | `3000`         | Port the server listens on                         |
+| `DATA_FILE` | `./data.json`  | File where rooms and the phrase memory are stored  |
+
+Rooms without activity are deleted after 7 days. The phrase memory is kept.
+
+## Project structure
+
+```
+server.js                    Server: serves the app and manages rooms over WebSocket
+public/index.html            The complete app (HTML, CSS, JavaScript)
+public/fuzzy.js              Fuzzy phrase matching, shared by server and app
+public/manifest.webmanifest  Makes the page installable as an app
+public/*.png                 App icons
+deploy/                      systemd service, nginx and Caddy templates
+```
+
+The game logic (admin rights, dealing, winner) runs on the server. Players never see another player's card or marks; only the phrases of finished cards in the current round appear as suggestions. The page loads no external fonts or scripts.
+
+## Security notes
+
+- Each player gets a random token stored in the browser to rejoin a room after reloading. There are no passwords.
+- Anyone with the room link can join the room.
+- Messages per connection are rate-limited, and room codes and inputs are validated on the server.
+
+## License
 
 MIT
