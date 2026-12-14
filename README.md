@@ -43,17 +43,7 @@ Andere Möglichkeiten: Railway, Fly.io, ein eigener VPS oder ein Raspberry Pi.
 
 Der Server lauscht auf Port 3000 (änderbar mit `PORT`). Davor gehört ein Reverse Proxy mit HTTPS. Wichtig: Der Proxy muss WebSockets durchreichen, sonst lädt die Seite, aber nichts passiert live.
 
-### Variante A: Docker
-
-```bash
-git clone https://github.com/DrVanSteiner/bullshit-bingo.git
-cd bullshit-bingo
-docker compose up -d --build
-```
-
-Die Räume liegen im Volume `bingo-data`. Update: `git pull && docker compose up -d --build`.
-
-### Variante B: systemd mit Node.js
+### Einrichten mit systemd
 
 ```bash
 sudo useradd --system --home /opt/bullshit-bingo bingo
@@ -89,7 +79,6 @@ server.js                 Server: liefert die Seite aus, verwaltet Räume per We
 public/index.html         Die komplette App (HTML, CSS, JavaScript)
 public/manifest.webmanifest  Damit die Seite als App installiert werden kann
 public/*.png              App-Icons
-Dockerfile, docker-compose.yml   Betrieb mit Docker
 deploy/                   systemd-Service, nginx- und Caddy-Vorlagen
 ```
 
