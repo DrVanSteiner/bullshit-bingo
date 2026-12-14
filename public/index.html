@@ -100,6 +100,16 @@ const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(M
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 const sess={get:c=>{try{return JSON.parse(ls.get('bb-sess-'+c))}catch(e){return null}},set:(c,v)=>ls.set('bb-sess-'+c,JSON.stringify(v)),del:c=>ls.del('bb-sess-'+c)};
 
+let pendingFill=false,fillTimer=null;
+function fillFrom(list){
+  pendingFill=false;clearTimeout(fillTimer);
+  const ins=[...document.querySelectorAll('.editgrid input')];if(!ins.length)return;
+  const used=new Set(ins.map(i=>i.value.trim().toLowerCase()).filter(Boolean));
+  const fromServer=list.filter(w=>typeof w==='string'&&w.trim()&&!used.has(w.toLowerCase()));
+  fromServer.forEach(w=>used.add(w.toLowerCase()));
+  const pool=[...fromServer.reverse(),...shuffle(SUGG.filter(s=>!used.has(s.toLowerCase())))].reverse();
+  for(const i of ins)if(!i.value.trim()&&pool.length)i.value=pool.pop().slice(0,50);
+}
 let ws=null,retry=0,code=null,S=null,viewKey='',newSize=4,marks=new Set();
 
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',4500)}
@@ -122,6 +132,7 @@ function onMsg(m){
   else if(m.t==='forget'){sess.del(m.code)}
   else if(m.t==='notfound'){renderMissing()}
   else if(m.t==='error'){toast(m.msg)}
+  else if(m.t==='suggestions'){if(pendingFill)fillFrom(Array.isArray(m.list)?m.list:[])}
   else if(m.t==='state'&&m.code===code){S=m;marks=new Set(m.marks);render()}
 }
 
@@ -207,7 +218,14 @@ function buildEdit(){
       <button class="acc" type="submit">Karte abgeben</button></form>
     <div class="stack">${playersPanel()}${S.isAdmin?shareBox():''}</div></div>`;
   bindShare();
-  $('#fill').onclick=()=>{const ins=[...document.querySelectorAll('.editgrid input')];const used=new Set(ins.map(i=>i.value.trim().toLowerCase()));const pool=shuffle(SUGG.filter(s=>!used.has(s.toLowerCase())));for(const i of ins)if(!i.value.trim()&&pool.length)i.value=pool.pop()};
+  $('#fill').onclick=()=>{
+    const ins=[...document.querySelectorAll('.editgrid input')];
+    const empty=ins.filter(i=>!i.value.trim()).length;if(!empty)return;
+    const exclude=ins.map(i=>i.value.trim()).filter(Boolean);
+    // Vorschläge aus früheren Spielen vom Server holen, sonst eingebaute Liste
+    if(ws&&ws.readyState===1){pendingFill=true;clearTimeout(fillTimer);fillTimer=setTimeout(()=>{if(pendingFill)fillFrom([])},1500);ws.send(JSON.stringify({t:'suggest',exclude,n:empty}))}
+    else fillFrom([]);
+  };
   $('#fCard').onsubmit=e=>{
     e.preventDefault();
     const words=[...document.querySelectorAll('.editgrid input')].map(i=>i.value.trim());

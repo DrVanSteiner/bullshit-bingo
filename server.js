@@ -20,12 +20,20 @@ const TYPES = {
 
 // ---------- Speicher ----------
 let rooms = {};
-try { rooms = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch { rooms = {}; }
+// Phrasen-Gedächtnis aus gespielten Karten: kleingeschrieben -> { text, count, last }
+let phrases = {};
+try {
+  const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  if (d && d.rooms) { rooms = d.rooms; phrases = d.phrases || {}; }
+  else rooms = d || {}; // altes Dateiformat: nur Räume
+} catch { rooms = {}; phrases = {}; }
+const MAX_POOL = 3000;     // so viele verschiedene Phrasen merkt sich der Server höchstens
+const MAX_HISTORY = 300;   // so viele Phrasen merkt sich ein Raum aus früheren Runden
 let saveTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    fs.writeFile(DATA_FILE + '.tmp', JSON.stringify(rooms), err => {
+    fs.writeFile(DATA_FILE + '.tmp', JSON.stringify({ rooms, phrases }), err => {
       if (!err) fs.rename(DATA_FILE + '.tmp', DATA_FILE, () => {});
     });
   }, 1000);
@@ -43,6 +51,49 @@ const randInt = n => crypto.randomInt(n);
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = randInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const str = (v, max) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 const total = r => r.size * r.size;
+
+function remember(r, words) {
+  const now = Date.now();
+  for (const w of words) {
+    const k = w.toLowerCase();
+    const e = phrases[k] || (phrases[k] = { text: w, count: 0, last: 0 });
+    e.count++; e.last = now; e.text = w;
+  }
+  const keys = Object.keys(phrases);
+  if (keys.length > MAX_POOL) {
+    // die am seltensten und am längsten nicht genutzten zuerst vergessen
+    keys.sort((a, b) => (phrases[a].count - phrases[b].count) || (phrases[a].last - phrases[b].last));
+    for (const k of keys.slice(0, keys.length - MAX_POOL)) delete phrases[k];
+  }
+  const h = r.history || [];
+  const seen = new Set(h.map(x => x.toLowerCase()));
+  for (const w of words) if (!seen.has(w.toLowerCase())) { h.push(w); seen.add(w.toLowerCase()); }
+  r.history = h.slice(-MAX_HISTORY);
+}
+// Zufällige Auswahl ohne Wiederholung; häufig gespielte Phrasen kommen öfter dran
+function pickWeighted(items, n) {
+  items = items.slice(); const out = [];
+  while (out.length < n && items.length) {
+    const sum = items.reduce((a, x) => a + x.w, 0);
+    let t = Math.random() * sum, i = 0;
+    while (i < items.length - 1 && (t -= items[i].w) > 0) i++;
+    out.push(items[i].text); items.splice(i, 1);
+  }
+  return out;
+}
+function suggest(r, exclude, n) {
+  const ex = new Set(exclude.map(w => String(w).toLowerCase()));
+  const out = [];
+  const take = list => { for (const w of list) { if (out.length >= n) break; const k = w.toLowerCase(); if (!ex.has(k)) { ex.add(k); out.push(w); } } };
+  // 1. Phrasen aus früheren Runden dieses Raums
+  take(shuffle(r.history || []));
+  // 2. Phrasen aus anderen Spielen auf diesem Server, gewichtet nach Beliebtheit
+  if (out.length < n) {
+    const pool = Object.entries(phrases).filter(([k]) => !ex.has(k)).map(([, e]) => ({ text: e.text, w: Math.sqrt(e.count) }));
+    take(pickWeighted(pool, n - out.length));
+  }
+  return out;
+}
 const isReady = (r, p) => p.ready && p.round === r.round && Array.isArray(p.words) && p.words.length === total(r);
 
 // ---------- Statische Dateien ----------
@@ -161,6 +212,11 @@ function handle(ws, m) {
   const admin = r.admin === ws.pid;
 
   switch (m.t) {
+    case 'suggest': {
+      const n = Math.min(Math.max(parseInt(m.n, 10) || 0, 0), 25);
+      const exclude = Array.isArray(m.exclude) ? m.exclude.slice(0, 25).map(w => str(w, MAX_PHRASE)) : [];
+      return send(ws, { t: 'suggestions', list: suggest(r, exclude, n) });
+    }
     case 'card': {
       if (r.status !== 'collect') return err(ws, 'Die Karten sind schon verteilt.');
       if (!Array.isArray(m.words) || m.words.length !== total(r)) return err(ws, 'Bitte alle Felder ausfüllen.');
@@ -197,6 +253,7 @@ function handle(ws, m) {
       // Sicherheitsnetz: niemand darf seine eigene Karte haben
       if (order.some(id => r.cards[id].from === id)) { r.cards = {}; return err(ws, 'Verteilen fehlgeschlagen, bitte nochmal versuchen.'); }
       r.status = 'play'; r.winner = null;
+      for (const id of order) remember(r, r.players[id].words);
       return broadcast(r);
     }
     case 'mark': {
