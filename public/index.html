@@ -127,7 +127,7 @@ function fillFrom(list){
   markTarget();syncChips();
 }
 /* ---------- Auswahl aus vorhandenen Phrasen ---------- */
-let knownPhrases=[],lastField=-1;
+let knownPhrases=[],lastField=-1,lastReadyCount=-1;
 const fields=()=>[...document.querySelectorAll('.editgrid input')];
 function targetField(){
   const f=fields();
@@ -151,7 +151,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 function setPhrases(m){
   const seen=new Set(),out=[];
   const add=(list,room)=>{for(const w of Array.isArray(list)?list:[]){if(typeof w!=='string'||!w.trim())continue;const k=w.toLowerCase();if(seen.has(k))continue;seen.add(k);out.push({text:w.slice(0,50),room})}};
-  add(m.room,true);add(m.popular,false);
+  add(m.current,true);add(m.room,true);add(m.popular,false);
   knownPhrases=out;
   const fab=$('#fab');if(!fab)return;
   fab.hidden=!out.length||!$('#sheet').hidden;$('#spacer').hidden=!out.length;
@@ -297,7 +297,7 @@ function buildEdit(){
     <div class="mute" id="pickStatus"></div>
     <input id="pickQ" type="search" placeholder="Phrasen durchsuchen" autocomplete="off" aria-label="Phrasen durchsuchen">
     <div class="chips" id="chips"></div>
-    <p class="mute" style="margin:0">Antippen fügt ein, nochmal antippen nimmt raus. Umrandet: schon in diesem Raum gespielt.</p>
+    <p class="mute" style="margin:0">Antippen fügt ein, nochmal antippen nimmt raus. Umrandet: aus diesem Raum, auch aus der laufenden Runde.</p>
   </div>`;
   bindShare();
   $('#fab').onclick=openSheet;$('#sheetDone').onclick=closeSheet;$('#scrim').onclick=closeSheet;
@@ -371,6 +371,8 @@ function update(view){
     $('#pHead').textContent=S.status==='collect'?`Teilnehmer · ${ready} von ${S.players.length} fertig`:'Fortschritt';
   }
   const wt=$('#waitTxt');
+  if(view==='edit'){const r=S.players.filter(p=>p.ready).length;if(r!==lastReadyCount){const first=lastReadyCount<0;lastReadyCount=r;if(!first&&ws&&ws.readyState===1)ws.send(JSON.stringify({t:'phraselist'}))}}
+  else lastReadyCount=-1;
   if(wt){const open=S.players.filter(p=>!p.ready).map(p=>p.name);wt.textContent=open.length?`Warte auf: ${open.join(', ')}.`:(S.isAdmin?'Alle sind fertig. Du kannst jetzt die Karten verteilen.':'Alle sind fertig. Gleich verteilt der Admin die Karten.')}
   const ab=$('#adminBox');
   if(ab){

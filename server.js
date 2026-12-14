@@ -81,11 +81,19 @@ function pickWeighted(items, n) {
   }
   return out;
 }
-function suggest(r, exclude, n) {
+// Phrasen, die andere Mitspieler in der laufenden Runde schon auf ihre fertige Karte geschrieben haben
+function currentRound(r, selfPid) {
+  if (r.status !== 'collect') return [];
+  const out = [];
+  for (const [id, p] of Object.entries(r.players)) if (id !== selfPid && isReady(r, p)) out.push(...p.words);
+  return out;
+}
+function suggest(r, exclude, n, selfPid) {
   const ex = new Set(exclude.map(w => String(w).toLowerCase()));
   const out = [];
   const take = list => { for (const w of list) { if (out.length >= n) break; const k = w.toLowerCase(); if (!ex.has(k)) { ex.add(k); out.push(w); } } };
-  // 1. Phrasen aus früheren Runden dieses Raums
+  // 1. Phrasen aus der laufenden Runde und aus früheren Runden dieses Raums
+  take(shuffle(currentRound(r, selfPid)));
   take(shuffle(r.history || []));
   // 2. Phrasen aus anderen Spielen auf diesem Server, gewichtet nach Beliebtheit
   if (out.length < n) {
@@ -217,12 +225,12 @@ function handle(ws, m) {
       const popular = Object.values(phrases)
         .sort((a, b) => (b.count - a.count) || (b.last - a.last))
         .slice(0, 400).map(e => e.text);
-      return send(ws, { t: 'phraselist', room: (r.history || []).slice().reverse(), popular });
+      return send(ws, { t: 'phraselist', current: currentRound(r, ws.pid), room: (r.history || []).slice().reverse(), popular });
     }
     case 'suggest': {
       const n = Math.min(Math.max(parseInt(m.n, 10) || 0, 0), 25);
       const exclude = Array.isArray(m.exclude) ? m.exclude.slice(0, 25).map(w => str(w, MAX_PHRASE)) : [];
-      return send(ws, { t: 'suggestions', list: suggest(r, exclude, n) });
+      return send(ws, { t: 'suggestions', list: suggest(r, exclude, n, ws.pid) });
     }
     case 'card': {
       if (r.status !== 'collect') return err(ws, 'Die Karten sind schon verteilt.');
