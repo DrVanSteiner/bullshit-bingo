@@ -1,0 +1,17 @@
+{
+  "name": "bullshit-bingo",
+  "version": "1.0.0",
+  "description": "Bullshit-Bingo für Gruppen: Raum erstellen, Link teilen, Karten schreiben, zufällig verteilen, abstreichen.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "license": "MIT"
+}
