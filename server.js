@@ -11,6 +11,7 @@ const PUB = path.join(__dirname, 'public');
 const ROOM_TTL = 7 * 24 * 3600 * 1000; // Räume ohne Aktivität werden nach 7 Tagen gelöscht
 const MAX_ROOMS = 5000;
 const MAX_PLAYERS = 40;
+const MAX_PHRASE = 50; // maximale Zeichen pro Phrase
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -163,7 +164,7 @@ function handle(ws, m) {
     case 'card': {
       if (r.status !== 'collect') return err(ws, 'Die Karten sind schon verteilt.');
       if (!Array.isArray(m.words) || m.words.length !== total(r)) return err(ws, 'Bitte alle Felder ausfüllen.');
-      const words = m.words.map(w => str(w, 40));
+      const words = m.words.map(w => str(w, MAX_PHRASE));
       if (words.some(w => !w)) return err(ws, 'Bitte alle Felder ausfüllen.');
       if (new Set(words.map(w => w.toLowerCase())).size !== words.length) return err(ws, 'Jede Floskel nur einmal, bitte.');
       Object.assign(me, { words, ready: true, round: r.round });
@@ -193,6 +194,8 @@ function handle(ws, m) {
         r.cards[id] = { from, words: shuffle(r.players[from].words) };
         r.players[id].marks = [];
       });
+      // Sicherheitsnetz: niemand darf seine eigene Karte haben
+      if (order.some(id => r.cards[id].from === id)) { r.cards = {}; return err(ws, 'Verteilen fehlgeschlagen, bitte nochmal versuchen.'); }
       r.status = 'play'; r.winner = null;
       return broadcast(r);
     }

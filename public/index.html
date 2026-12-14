@@ -57,8 +57,12 @@ h3{font-size:19px;font-weight:700;margin-bottom:8px}
 .cell.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .cell.on::after{content:"";position:absolute;inset:14%;border:3px solid rgba(255,255,255,.55);border-radius:50%}
 .board.s5 .cell{font-size:clamp(10px,2.1vw,14px)}
-.editgrid{display:grid;gap:6px}
-.editgrid input{min-height:52px;padding:6px 8px;font-size:15px;text-align:center}
+.cell.l1{font-size:clamp(10px,2.1vw,14px)}
+.cell.l2{font-size:clamp(9px,1.8vw,12.5px);line-height:1.1;padding:3px}
+.board.s5 .cell.l1{font-size:clamp(9px,1.8vw,12.5px)}
+.board.s5 .cell.l2{font-size:clamp(8.5px,1.55vw,11px);padding:2px}
+.editgrid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))}
+.editgrid input{min-height:48px;padding:8px 10px}
 .plist{list-style:none;padding:0;margin:0}
 .plist li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .plist .nm{flex:1;font-weight:500;overflow-wrap:anywhere}
@@ -198,7 +202,7 @@ function buildEdit(){
   app.innerHTML=`<div class="grid2">
     <form class="card stack" id="fCard"><h2>Deine Karte</h2>
       <p style="margin:0">Trag ${n*n} Floskeln ein, die bestimmt fallen. Deine Karte bekommt am Ende jemand anderes.</p>
-      <div class="editgrid" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${Array.from({length:n*n},(_,i)=>`<input data-i="${i}" maxlength="40" aria-label="Feld ${i+1}" value="${esc(old[i]||'')}">`).join('')}</div>
+      <div class="editgrid">${Array.from({length:n*n},(_,i)=>`<input data-i="${i}" maxlength="50" aria-label="Feld ${i+1}" value="${esc(old[i]||'')}">`).join('')}</div>
       <div class="row"><button type="button" class="ghost" id="fill">Leere Felder mit Vorschlägen füllen</button></div>
       <button class="acc" type="submit">Karte abgeben</button></form>
     <div class="stack">${playersPanel()}${S.isAdmin?shareBox():''}</div></div>`;
@@ -226,7 +230,7 @@ function buildPlay(){
   <div class="grid2">
     <div class="stack"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Deine Karte</h2><span class="mute" id="cnt"></span></div>
       <p class="mute" style="margin:0">Von ${esc(S.card.from)}. Tippe ein Feld an, sobald die Floskel fällt.</p>
-      <div class="board ${n===5?'s5':''}" id="board" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${S.card.words.map((w,i)=>`<button class="cell" data-i="${i}" aria-pressed="false">${esc(w)}</button>`).join('')}</div></div>
+      <div class="board ${n===5?'s5':''}" id="board" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${S.card.words.map((w,i)=>`<button class="cell${w.length>34?' l2':w.length>20?' l1':''}" data-i="${i}" aria-pressed="false">${esc(w)}</button>`).join('')}</div></div>
     <div class="stack">${playersPanel()}</div></div>`;
   $('#board').onclick=e=>{
     const b=e.target.closest('.cell');if(!b||S.winner)return;
